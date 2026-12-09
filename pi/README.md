@@ -7,7 +7,7 @@ A multi-line footer dashboard for the [pi coding agent](https://github.com/earen
 ```text
 🦊 Qwen4 35B :medium │ 📂 my-project │ ⛩️ edgexpert-91e6 │ 👨🏻‍💻 dgx │ 🌿 main +2 ~5
 🗻 Context ▓▓▓▓░░░░░░░░░░░░░░░░ 16% 119k / 700k tokens
-🍵 4m 22s │ ↑1598.1k ↓24.5k │ ♻️ 91% cache │ 🚀 52 t/s
+🍵 4m 22s │ ↑1598.1k ↓24.5k │ 📏 maxOut 131k │ ♻️ 91% cache │ 🚀 52 t/s
 🔥 GPU ▓▓▓▓▓▓▓▓░░ 96% │ 🍙 CPU 12% │ 🧠 RAM 82% │ ⚡ 39W
 ```
 
@@ -15,7 +15,8 @@ A multi-line footer dashboard for the [pi coding agent](https://github.com/earen
 
 - **Line 1: Model & Environment**: model name with thinking level (e.g., `:medium`), project folder, host, user, and git branch with staged/modified counts (`+2 ~5`).
 - **Line 2: Context Window Progress Bar**: visual fill bar with percentage and precise token counts (`119k / 700k tokens`).
-- **Line 3: Session & Throughput Stats**: live session timer, session input/output token totals, prompt-cache hit rate, and live tokens/sec.
+- **Line 3: Session & Throughput Stats**: live session timer, session input/output token totals, max output tokens, prompt-cache hit rate, and live tokens/sec.
+- **Live context window & maxOut**: queried from the provider's OpenAI-compatible `/models` endpoint (`max_input_tokens` / `max_output_tokens`) every ~5 minutes; falls back to the static `models.json` values when the server is unreachable or the model isn't listed.
 - **Line 4: System Metrics**: GPU utilization bar, CPU %, RAM %, and GPU power draw.
 - Missing segments are omitted gracefully — the statusline adapts to what's available.
 - Async git/GPU polling with caching — never blocks the UI.

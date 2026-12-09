@@ -2,9 +2,9 @@
  * Claude-Code-style statusline extension (multi-line footer dashboard).
  *
  * Replaces pi's built-in footer via ctx.ui.setFooter() with up to 4 lines:
- *   1. 🦊 {model} :{thinking} │ 📂 {dir} │ ⛩️ {host} │ 👨🏻‍💻 {user} │ 🌿 {branch} +N ~M
- *   2. 🗻 Context {bar} {pct}% {tokensK}k / {windowK}k tokens
- *   3. 🍵 Xm Ys │ ↑{inK} ↓{outK} │ ♻️ {pct}% cache │ 🚀 N t/s
+ *   1. 🦊 {model} :{thinking} │ 🍱 {dir} │ ⛩️ {host} │ 👨🏻‍💻 {user} │ 🌿 {branch} +N ~M
+ *   2. 🗻 Context {bar} {pct}% {tokensK}k / {windowK}k tokens  (window is live from the server's /models when reachable)
+ *   3. 🍵 Xm Ys │ ↑{inK} ↓{outK} │ 📏 maxOut {outK} │ ♻️ {pct}% cache │ 🚀 N t/s
  *   4. 🔥 GPU {bar} {pct}% │ 🍙 CPU {pct}% │ 🧠 RAM {pct}% │ ⚡ {w}W
  *
  * Missing data is omitted gracefully. Git/GPU info is fetched asynchronously
@@ -21,6 +21,8 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const GIT_TTL_MS = 5000;
+const MODEL_LIMITS_TTL_MS = 300000; // re-query the server's /models every ~5 minutes
+const MODEL_LIMITS_FAIL_TTL_MS = 60000; // back off retries after a failed fetch
 const RATE_TTL_MS = 120000; // show tok/s for ~2 minutes after last response
 const RATE_MIN_ELAPSED_MS = 500; // ignore sub-500ms "responses" (noisy rates)
 const CTX_BAR_SLOTS = 24;
@@ -49,6 +51,13 @@ let lastRateAt = 0;
 let gpuCache: { pct: number; watts?: number; at: number } | undefined;
 let gpuUnavailable = false; // no nvidia-smi on this host: stop retrying
 let gpuInflight: Promise<void> | undefined;
+
+// Model limits state (dynamic, from the provider's OpenAI-compatible /models endpoint;
+// falls back to the static models.json contextWindow when unavailable)
+let modelLimitsCache: { contextWindow?: number; maxOutput?: number } | undefined;
+let lastModelLimitsFetch = 0;
+let lastModelLimitsFailure = 0; // stamped on failed attempts; backs off retries
+let limitsInflight: Promise<void> | undefined;
 
 // System stats state (CPU from /proc/stat deltas, RAM from /proc/meminfo)
 let sysStats: { cpuPct?: number; ramPct?: number } | undefined;
@@ -208,6 +217,70 @@ export default function (pi: ExtensionAPI) {
 			});
 	}
 
+	// --- model limits (dynamic context window / max output from the provider) ---
+
+	async function doRefreshModelLimits(ctx: ExtensionContext, epochAtStart: number): Promise<void> {
+		const model = ctx.model;
+		if (!model?.baseUrl) return;
+		const modelId = model.id; // capture so a model switch mid-flight can't commit stale limits
+		try {
+			// Let pi resolve provider auth (including "!cmd" apiKey values); never read key files here.
+			const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+			if (epochAtStart !== epoch) return; // session shut down mid-flight; discard
+			const apiKey = auth.ok ? auth.apiKey : undefined;
+			const base = model.baseUrl.replace(/\/+$/, "");
+			const res = await fetch(`${base}/models`, {
+				headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+				signal: AbortSignal.timeout(5000),
+			});
+			if (!res.ok) {
+				lastModelLimitsFailure = Date.now();
+				return;
+			}
+			const body = (await res.json()) as {
+				data?: Array<{ id?: string; max_input_tokens?: number; max_output_tokens?: number }>;
+			};
+			const entry = body.data?.find((m) => m.id === modelId);
+			if (!entry) {
+				lastModelLimitsFailure = Date.now(); // model not listed: keep last good values, back off retries
+				return;
+			}
+			const contextWindow = Number(entry.max_input_tokens);
+			const maxOutput = Number(entry.max_output_tokens);
+			const nextWindow = Number.isFinite(contextWindow) && contextWindow > 0 ? contextWindow : undefined;
+			const nextMax = Number.isFinite(maxOutput) && maxOutput > 0 ? maxOutput : undefined;
+			if (epochAtStart !== epoch) return;
+			if (nextWindow == null && nextMax == null) {
+				lastModelLimitsFailure = Date.now(); // no usable limits: keep last good values, back off retries
+				return;
+			}
+			if (ctx.model?.id !== modelId) return; // model switched mid-flight; discard stale limits
+			modelLimitsCache = { contextWindow: nextWindow, maxOutput: nextMax };
+			lastModelLimitsFetch = Date.now();
+			lastModelLimitsFailure = 0; // success: clear failure backoff
+		} catch {
+			// Server unreachable or bad payload: keep the last good values (or stay unknown).
+			lastModelLimitsFailure = Date.now();
+		}
+	}
+
+	function refreshModelLimits(ctx: ExtensionContext): void {
+		if (!ctx.model?.baseUrl) return;
+		if (Date.now() - lastModelLimitsFetch < MODEL_LIMITS_TTL_MS) return;
+		if (Date.now() - lastModelLimitsFailure < MODEL_LIMITS_FAIL_TTL_MS) return; // failed recently: back off
+		if (limitsInflight) return;
+		const epochAtStart = epoch;
+		limitsInflight = doRefreshModelLimits(ctx, epochAtStart)
+			.then(() => {
+				if (epochAtStart !== epoch) return; // don't repaint a dead session
+				requestRender();
+			})
+			.catch(() => {})
+			.finally(() => {
+				limitsInflight = undefined;
+			});
+	}
+
 	// --- system stats (CPU + RAM from /proc, synchronous) ---
 
 	function refreshSys(): void {
@@ -274,7 +347,7 @@ export default function (pi: ExtensionAPI) {
 					const level = ctx.thinkingLevel;
 					if (level && level !== "off") modelSeg += ` :${level}`;
 					seg1.push(modelSeg);
-					seg1.push(`📂 ${basename(ctx.cwd)}`);
+					seg1.push(`🍱 ${basename(ctx.cwd)}`);
 					seg1.push(`⛩️ ${hostname()}`);
 					seg1.push(`👨🏻‍💻 ${process.env.USER ?? process.env.LOGNAME ?? "??"}`);
 					if (gitCache?.branch) {
@@ -285,10 +358,11 @@ export default function (pi: ExtensionAPI) {
 					}
 					lines.push(seg1.join(theme.fg("dim", " │ ")));
 
-					// Line 2: context usage bar
+					// Line 2: context usage bar (dynamic server limits win over the static catalog entry)
 					const u = ctx.getContextUsage();
 					if (u) {
-						const pct = u.percent ?? (u.tokens != null && u.contextWindow > 0 ? (u.tokens / u.contextWindow) * 100 : null);
+						const contextWindow = modelLimitsCache?.contextWindow ?? u.contextWindow;
+						const pct = u.tokens != null && contextWindow > 0 ? (u.tokens / contextWindow) * 100 : (u.percent ?? null);
 						if (pct != null) {
 							const clamped = Math.max(0, Math.min(100, pct));
 							const filled = Math.round((clamped / 100) * CTX_BAR_SLOTS);
@@ -297,7 +371,7 @@ export default function (pi: ExtensionAPI) {
 							const color = clamped > 95 ? "error" : clamped >= 80 ? "warning" : "success";
 							let l2 = `🗻 Context ${theme.fg(color, bar)} ${Math.round(clamped)}%`;
 							if (u.tokens != null) {
-								l2 += ` ${Math.round(u.tokens / 1000)}k / ${Math.round(u.contextWindow / 1000)}k tokens`;
+								l2 += ` ${Math.round(u.tokens / 1000)}k / ${Math.round(contextWindow / 1000)}k tokens`;
 							}
 							lines.push(l2);
 						} else if (u.tokens != null) {
@@ -310,6 +384,7 @@ export default function (pi: ExtensionAPI) {
 					if (sessionStart > 0) seg3.push(`🍵 ${formatDuration(Date.now() - sessionStart)}`);
 					if (inputCache > 0) seg3.push(`↑${fmtK(inputCache)}`);
 					if (outputCache > 0) seg3.push(`↓${fmtK(outputCache)}`);
+					if (modelLimitsCache?.maxOutput != null) seg3.push(`📏 maxOut ${fmtK(modelLimitsCache.maxOutput)}`);
 					if (cachePct != null) seg3.push(`♻️ ${cachePct}% cache`);
 					if (lastRate != null && Date.now() - lastRateAt < RATE_TTL_MS) {
 						seg3.push(`🚀 ${Math.round(lastRate)} t/s`);
@@ -344,6 +419,7 @@ export default function (pi: ExtensionAPI) {
 			slowTimer = setInterval(() => {
 				refreshGit(ctx);
 				refreshGpu();
+				refreshModelLimits(ctx);
 				refreshSys();
 			}, 10000);
 		}
@@ -375,11 +451,15 @@ export default function (pi: ExtensionAPI) {
 		if (!enabled) return; // don't spawn background polls for a disabled statusline
 		refreshGit(ctx);
 		refreshGpu();
+		refreshModelLimits(ctx);
 		refreshSys();
 		startTimers(ctx);
 	});
 
-	pi.on("model_select", () => {
+	pi.on("model_select", (_event, ctx) => {
+		lastModelLimitsFetch = 0; // different model: re-query its limits
+		lastModelLimitsFailure = 0; // clear any failure backoff from the previous model
+		refreshModelLimits(ctx);
 		requestRender();
 	});
 
@@ -436,6 +516,10 @@ export default function (pi: ExtensionAPI) {
 		gpuCache = undefined;
 		gpuUnavailable = false;
 		gpuInflight = undefined;
+		modelLimitsCache = undefined;
+		lastModelLimitsFetch = 0;
+		lastModelLimitsFailure = 0;
+		limitsInflight = undefined;
 		sysStats = undefined;
 		prevCpuSample = undefined;
 		sysUnavailable = false;
@@ -450,6 +534,7 @@ export default function (pi: ExtensionAPI) {
 				updateCost(ctx);
 				refreshGit(ctx);
 				refreshGpu();
+				refreshModelLimits(ctx);
 				refreshSys();
 				startTimers(ctx);
 				ensureFooter(ctx);

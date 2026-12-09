@@ -57,6 +57,7 @@ let lastRateAt = 0;
 let gpuCache: { pct: number; watts?: number; vramUsedMiB?: number; vramTotalMiB?: number; at: number } | undefined;
 let gpuUnavailable = false; // no nvidia-smi on this host: stop retrying
 let gpuInflight: Promise<void> | undefined;
+let smiPathPromise: Promise<string> | undefined; // resolves once per session to a working nvidia-smi
 
 // Model limits state (dynamic, from the provider's OpenAI-compatible /models endpoint;
 // falls back to the static models.json contextWindow when unavailable)
@@ -177,17 +178,39 @@ export default function (pi: ExtensionAPI) {
 
 	// --- GPU ---
 
+	// Resolve a working nvidia-smi once per session, probing candidates in order:
+	// 1. WSL2: /usr/lib/wsl/lib/nvidia-smi — that dir is added to PATH only by login
+	//    shells (/etc/profile.d/wsl-gpu.sh), so non-login processes (like pi) can't
+	//    resolve the bare name; the absolute path always works when the file exists.
+	// 2. Native Linux / WSL login shells: bare "nvidia-smi" from PATH.
+	// Throws (cached) if neither works, so hosts without an NVIDIA GPU stop retrying.
+	async function resolveNvidiaSmi(): Promise<string> {
+		if (!smiPathPromise) {
+			smiPathPromise = (async () => {
+				const candidates: string[] = [];
+				if (existsSync("/usr/lib/wsl/lib/nvidia-smi")) candidates.push("/usr/lib/wsl/lib/nvidia-smi");
+				candidates.push("nvidia-smi");
+				for (const candidate of candidates) {
+					try {
+						await execFileAsync(candidate, ["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], { timeout: 2000 });
+						return candidate;
+					} catch {
+						// ENOENT or non-zero exit: try the next candidate
+					}
+				}
+				throw new Error("nvidia-smi not found");
+			})();
+		}
+		return smiPathPromise;
+	}
+
 	async function doRefreshGpu(epochAtStart: number): Promise<void> {
 		try {
 			const discreteVram = DISCRETE_GPU_HOSTS.has(hostname());
 			const query = discreteVram
 				? "--query-gpu=utilization.gpu,power.draw,memory.used,memory.total"
 				: "--query-gpu=utilization.gpu,power.draw";
-			// On WSL2, nvidia-smi lives at /usr/lib/wsl/lib and that dir is added to
-			// PATH only by login shells (/etc/profile.d/wsl-gpu.sh). Pi is a non-login
-			// process, so bare "nvidia-smi" can ENOENT; use the absolute path when the
-			// WSL lib dir exists, otherwise fall back to PATH resolution.
-			const smiPath = existsSync("/usr/lib/wsl/lib") ? "/usr/lib/wsl/lib/nvidia-smi" : "nvidia-smi";
+			const smiPath = await resolveNvidiaSmi();
 			const { stdout } = await execFileAsync(smiPath, [query, "--format=csv,noheader,nounits"], { timeout: 2000 });
 			const firstLine = stdout.split("\n").map((l) => l.trim()).find((l) => l.length > 0);
 			const fields = firstLine ? firstLine.split(",") : [];

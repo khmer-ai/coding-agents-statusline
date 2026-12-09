@@ -5,7 +5,10 @@
  *   1. 🦊 {model} :{thinking} │ 🍱 {dir} │ ⛩️ {host} │ 👨🏻‍💻 {user} │ 🌿 {branch} +N ~M
  *   2. 🗻 Context {bar} {pct}% {tokensK}k / {windowK}k tokens  (window is live from the server's /models when reachable)
  *   3. 🍵 Xm Ys │ ↑{inK} ↓{outK} │ 📏 maxOut {outK} │ ♻️ {pct}% cache │ 🚀 N t/s
- *   4. 🔥 GPU {bar} {pct}% │ 🍙 CPU {pct}% │ 🧠 RAM {pct}% │ ⚡ {w}W
+ *   4. 🔥 GPU {bar} {pct}% │ 🍙 CPU {pct}% │ 🧠 RAM {pct}% │ 🎮 VRAM {pct}% {used}/{total}G │ ⚡ {w}W
+ *
+ * The 🎮 VRAM segment only appears on hosts with a dedicated GPU (see DISCRETE_GPU_HOSTS,
+ * e.g. ftc-1 with an RTX 5070 Ti); on unified-memory hosts RAM alone is shown.
  *
  * Missing data is omitted gracefully. Git/GPU info is fetched asynchronously
  * with throttling and cached; refreshes never block rendering. Toggle with
@@ -27,6 +30,9 @@ const RATE_TTL_MS = 120000; // show tok/s for ~2 minutes after last response
 const RATE_MIN_ELAPSED_MS = 500; // ignore sub-500ms "responses" (noisy rates)
 const CTX_BAR_SLOTS = 24;
 const GPU_BAR_SLOTS = 10;
+// Hosts with a dedicated GPU (own VRAM, separate from system RAM): show a VRAM segment.
+// Unified-memory hosts (DGX/Jetson etc.) share RAM with the GPU, so VRAM is omitted there.
+const DISCRETE_GPU_HOSTS = new Set(["ftc-1"]); // ftc-1: x86 over Tailscale, RTX 5070 Ti 16G
 
 let enabled = true;
 let sessionStart = 0;
@@ -48,7 +54,7 @@ let lastRate: number | undefined;
 let lastRateAt = 0;
 
 // GPU state
-let gpuCache: { pct: number; watts?: number; at: number } | undefined;
+let gpuCache: { pct: number; watts?: number; vramUsedMiB?: number; vramTotalMiB?: number; at: number } | undefined;
 let gpuUnavailable = false; // no nvidia-smi on this host: stop retrying
 let gpuInflight: Promise<void> | undefined;
 
@@ -173,20 +179,24 @@ export default function (pi: ExtensionAPI) {
 
 	async function doRefreshGpu(epochAtStart: number): Promise<void> {
 		try {
-			const { stdout } = await execFileAsync(
-				"nvidia-smi",
-				["--query-gpu=utilization.gpu,power.draw", "--format=csv,noheader,nounits"],
-				{ timeout: 2000 },
-			);
+			const discreteVram = DISCRETE_GPU_HOSTS.has(hostname());
+			const query = discreteVram
+				? "--query-gpu=utilization.gpu,power.draw,memory.used,memory.total"
+				: "--query-gpu=utilization.gpu,power.draw";
+			const { stdout } = await execFileAsync("nvidia-smi", [query, "--format=csv,noheader,nounits"], { timeout: 2000 });
 			const firstLine = stdout.split("\n").map((l) => l.trim()).find((l) => l.length > 0);
 			const fields = firstLine ? firstLine.split(",") : [];
 			const first = Number(fields[0]?.trim());
 			if (epochAtStart !== epoch) return;
 			if (Number.isFinite(first) && first >= 0 && first <= 100) {
 				const watts = Number(fields[1]?.trim());
+				const vramUsedMiB = Number(fields[2]?.trim());
+				const vramTotalMiB = Number(fields[3]?.trim());
 				gpuCache = {
 					pct: first,
 					watts: Number.isFinite(watts) && watts >= 0 ? watts : undefined,
+					vramUsedMiB: Number.isFinite(vramUsedMiB) && vramUsedMiB >= 0 ? vramUsedMiB : undefined,
+					vramTotalMiB: Number.isFinite(vramTotalMiB) && vramTotalMiB > 0 ? vramTotalMiB : undefined,
 					at: Date.now(),
 				};
 				gpuUnavailable = false;
@@ -400,6 +410,11 @@ export default function (pi: ExtensionAPI) {
 					}
 					if (sysStats?.cpuPct != null) seg4.push(`🍙 CPU ${sysStats.cpuPct}%`);
 					if (sysStats?.ramPct != null) seg4.push(`🧠 RAM ${sysStats.ramPct}%`);
+					if (gpuCache?.vramUsedMiB != null && gpuCache?.vramTotalMiB != null) {
+						const vramPct = Math.max(0, Math.min(100, Math.round((gpuCache.vramUsedMiB / gpuCache.vramTotalMiB) * 100)));
+						const fmtG = (mib: number) => (mib / 1024).toFixed(1);
+						seg4.push(`🎮 VRAM ${vramPct}% ${fmtG(gpuCache.vramUsedMiB)}/${fmtG(gpuCache.vramTotalMiB)}G`);
+					}
 					if (gpuCache?.watts != null) seg4.push(`⚡ ${Math.round(gpuCache.watts)}W`);
 					if (seg4.length > 0) lines.push(seg4.join(theme.fg("dim", " │ ")));
 

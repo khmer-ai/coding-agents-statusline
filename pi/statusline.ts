@@ -18,7 +18,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { promisify } from "node:util";
 
@@ -183,7 +183,12 @@ export default function (pi: ExtensionAPI) {
 			const query = discreteVram
 				? "--query-gpu=utilization.gpu,power.draw,memory.used,memory.total"
 				: "--query-gpu=utilization.gpu,power.draw";
-			const { stdout } = await execFileAsync("nvidia-smi", [query, "--format=csv,noheader,nounits"], { timeout: 2000 });
+			// On WSL2, nvidia-smi lives at /usr/lib/wsl/lib and that dir is added to
+			// PATH only by login shells (/etc/profile.d/wsl-gpu.sh). Pi is a non-login
+			// process, so bare "nvidia-smi" can ENOENT; use the absolute path when the
+			// WSL lib dir exists, otherwise fall back to PATH resolution.
+			const smiPath = existsSync("/usr/lib/wsl/lib") ? "/usr/lib/wsl/lib/nvidia-smi" : "nvidia-smi";
+			const { stdout } = await execFileAsync(smiPath, [query, "--format=csv,noheader,nounits"], { timeout: 2000 });
 			const firstLine = stdout.split("\n").map((l) => l.trim()).find((l) => l.length > 0);
 			const fields = firstLine ? firstLine.split(",") : [];
 			const first = Number(fields[0]?.trim());

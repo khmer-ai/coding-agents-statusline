@@ -58,6 +58,8 @@ $ESC = [char]27
 ${R} = "${ESC}[0m"; ${B} = "${ESC}[1m"; ${DIM} = "${ESC}[2m"; ${GREY} = "${ESC}[90m"
 
 ${MODEL_CLR}  = "${ESC}[38;2;0;110;0m"
+${USER_CLR}   = "${ESC}[38;2;110;150;200m"
+${HOST_CLR}   = "${ESC}[38;2;160;140;210m"
 ${DIR_CLR}    = "${ESC}[38;2;194;153;64m"
 ${BAR_FILL}   = "${ESC}[38;2;81;181;101m"
 ${BAR_EMPTY}  = "${ESC}[38;2;245;230;190m"
@@ -149,12 +151,85 @@ if (-not $deviceModel) {
     }
 }
 
-# ─── LINE 1 ─ Model :effort │ 📂 Project 💻 Device 👤 User ⎇ Branch │ ✏️ ±lines ─
+# --- System stats: CPU / RAM / GPU / power (pi-style, 10s TTL cache) ---------
+# One-shot script: expensive probes run only when the cache is stale, then
+# persist for 10 seconds. Missing data is omitted gracefully.
+$sysCache   = Join-Path $cacheDir ".statusline-sys-cache"
+$sysTtl     = 10
+$nowSecs    = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+
+$sysCpu = ""; $sysRam = ""; $sysGpu = ""; $sysW = ""; $sysVram = ""
+if (Test-Path $sysCache) {
+    try {
+        $fields = (Get-Content $sysCache -Raw -ErrorAction Stop).Trim() -split '\|'
+        if ($fields.Count -ge 6 -and $fields[0] -match '^\d+$' -and ([int64]$fields[0] -gt ($nowSecs - $sysTtl))) {
+            $sysCpu = $fields[1]; $sysRam = $fields[2]; $sysGpu = $fields[3]; $sysW = $fields[4]; $sysVram = $fields[5]
+        }
+    } catch { }
+}
+
+if (-not $sysCpu -and -not $sysRam -and -not $sysGpu -and -not $sysW -and -not $sysVram) {
+    # CPU %: prefer a live counter sample; fall back to the CIM load percentage
+    try {
+        $sample = (Get-Counter '\Processor(_Total)\% Processor Time' -MaxSamples 1 -ErrorAction Stop).CounterSamples[0].CookedValue
+        $pct = [int][Math]::Round($sample)
+        if ($pct -ge 0 -and $pct -le 100) { $sysCpu = "$pct" }
+    } catch {
+        try {
+            $load = (Get-CimInstance Win32_Processor -ErrorAction Stop |
+                Measure-Object -Property LoadPercentage -Average -Maximum).Average
+            if ($null -ne $load -and $load -ge 0 -and $load -le 100) { $sysCpu = "$([int][Math]::Round($load))" }
+        } catch { }
+    }
+
+    # RAM %
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $totalK = [double]$os.TotalVisibleMemorySize
+        $freeK  = [double]$os.FreePhysicalMemory
+        if ($totalK -gt 0) {
+            $pct = [int][Math]::Round(($totalK - $freeK) * 100.0 / $totalK)
+            if ($pct -ge 0 -and $pct -le 100) { $sysRam = "$pct" }
+        }
+    } catch { }
+
+    # GPU: utilization / power / VRAM — only probed when nvidia-smi exists
+    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+        try {
+            $gpuOut = (& nvidia-smi --query-gpu=utilization.gpu,power.draw,memory.used,memory.total `
+                       --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
+            if ($gpuOut) {
+                $f = ($gpuOut -split ',') | ForEach-Object { $_.Trim() }
+                $gPct = 0.0
+                if ([double]::TryParse($f[0], [ref]$gPct) -and $gPct -ge 0 -and $gPct -le 100) {
+                    $sysGpu = "$([int][Math]::Round($gPct))"
+                    $watts = 0.0
+                    if ($f.Count -ge 2 -and [double]::TryParse($f[1], [ref]$watts) -and $watts -ge 0) {
+                        $sysW = "$([int][Math]::Round($watts))"
+                    }
+                    $vu = 0.0; $vt = 0.0
+                    if ($f.Count -ge 4 -and [double]::TryParse($f[2], [ref]$vu) -and `
+                        [double]::TryParse($f[3], [ref]$vt) -and $vt -gt 0) {
+                        $sysVram = "{0:0}/{1:0.1}/{2:0.1}" -f [Math]::Round($vu * 100 / $vt), ($vu / 1024), ($vt / 1024)
+                    }
+                }
+            }
+        } catch { }
+    }
+
+    # Persist (even when empty, so unavailable probes are not retried each render)
+    try {
+        New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+        Set-Content -Path $sysCache -Value "$nowSecs|$sysCpu|$sysRam|$sysGpu|$sysW|$sysVram" -NoNewline
+    } catch { }
+}
+
+# ─── LINE 1 ─ Model :effort │ 🍱 Project │ ⛩️ device │ 👨🏻‍💻 user │ ⎇ Branch │ ✏️ +add/−rm ─
 $L1 = "${MODEL_CLR}${B}${mdlIcon} ${modelName}${R}"
 if ($effort) { $L1 += " ${GREY}:${effort}${R}" }
-$L1 += "${SEP}${DIR_CLR}${B}📂 ${dir}${R}"
-if ($deviceModel) { $L1 += "  ${DIR_CLR}💻 ${deviceModel}${R}" }
-if ($userName) { $L1 += "  ${GREY}👤 ${userName}${R}" }
+if ($dir) { $L1 += "${SEP}${DIR_CLR}${B}🍱 ${dir}${R}" }
+if ($deviceModel) { $L1 += "${SEP}${HOST_CLR}⛩️ ${deviceModel}${R}" }
+if ($userName) { $L1 += "${SEP}${USER_CLR}👨🏻‍💻 ${userName}${R}" }
 if ($branch) { $L1 += "  ${GREY}⎇${R}  ${DIR_CLR}${branch}${R}" }
 if ($added -gt 0 -or $removed -gt 0) {
     $L1 += "${SEP}${GREY}✏️${R}  ${BAR_FILL}+${added}${R}${GREY} / ${R}${DANGER_CLR}−${removed}${R}"
@@ -166,6 +241,20 @@ $L2 = "${GREY}📊 Context  ${R}${ctxBar}  ${BAR_FILL}${B}${ctxPct}%${R}  ${DIM}
 
 # ─── LINE 3 ─ Timer   Cost ───────────────────────────────────────────────────
 $L3 = "${GREY}⏱${R}  $(Format-Secs $wallSecs)   ${GREY}💰 `$${R}$(Format-Cost $cost)"
+
+# ─── LINE 5 ─ System metrics: CPU │ RAM │ GPU │ VRAM │ power (pi style) ───────
+$L5 = ""
+if ($sysCpu) { $L5 += "${GREY}🍙 CPU ${R}${sysCpu}%" }
+if ($sysRam) { $L5 += "${SEP}${GREY}🧠 RAM ${R}${sysRam}%" }
+if ($sysGpu) {
+    $gpuBar = New-ProgressBar $sysGpu 10 ${GREY} ${BAR_EMPTY}
+    $L5 += "${SEP}${GREY}🔥 GPU ${R}${gpuBar} ${sysGpu}%"
+}
+if ($sysVram) {
+    $vParts = $sysVram -split '/'
+    if ($vParts.Count -ge 3) { $L5 += "${SEP}${GREY}🎮 VRAM ${R}$($vParts[0])% ${DIM}$($vParts[1])/$($vParts[2])G${R}" }
+}
+if ($sysW) { $L5 += "${SEP}${GREY}⚡ ${R}${sysW}W" }
 
 # ─── LINE 4 ─ Rate limits side-by-side ────────────────────────────────────────
 $L4 = ""
@@ -188,3 +277,4 @@ Write-Output $L1
 Write-Output $L2
 Write-Output $L3
 if ($L4) { Write-Output $L4 }
+if ($L5) { Write-Output $L5 }

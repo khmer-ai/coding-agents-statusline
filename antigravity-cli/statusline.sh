@@ -412,6 +412,11 @@ if [ -z "$DEVICE_MODEL" ]; then
       ;;
     Linux)
       DEVICE_MODEL=$(cat /sys/class/dmi/id/product_name 2>/dev/null) || true
+      # WSL2 exposes no DMI table — the hostname is the device name
+      if [ -z "$DEVICE_MODEL" ] && grep -qiE 'microsoft|wsl' /proc/sys/kernel/osrelease 2>/dev/null; then
+        DEVICE_MODEL=$(hostname -s 2>/dev/null || uname -n 2>/dev/null)
+        DEVICE_MODEL=${DEVICE_MODEL%%.*}
+      fi
       ;;
     MINGW*|MSYS*|CYGWIN*)                               # Git Bash / MSYS on Windows
       DEVICE_MODEL=$(wmic csproduct get name 2>/dev/null | awk 'NR==2{$1=$1; print}') || true

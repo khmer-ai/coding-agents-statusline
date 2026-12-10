@@ -1,6 +1,8 @@
 ﻿# Antigravity CLI status line — Windows-native port (PowerShell / pwsh).
 # Ported from https://github.com/khmer-ai/coding-agents-statusline (antigravity-cli/statusline.sh).
 # Reads session JSON on stdin.
+# Line 3 also carries pi-style system stats (CPU / RAM / GPU / power) — cached
+# for 10s, omitted gracefully when unavailable.
 
 [Console]::InputEncoding  = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -40,6 +42,11 @@ $wsObj    = Get-Val $json @('workspace') $null
 $vcsObj   = Get-Val $json @('vcs') $null
 
 $modelName = Get-Val $modelObj @('display_name') '?'
+# Strip a trailing effort suffix already embedded in the display name, e.g.
+# "Gemini 4 Hydrogen (Medium)" -> "Gemini 4 Hydrogen" (the :effort tag is added below).
+if ($modelName -match '^(.*?)\s*\((Medium|Low|High|Minimal|Thinking|minimal|low|high|medium|thinking)\)\s*$') {
+    $modelName = $Matches[1].Trim()
+}
 $modelId   = [string](Get-Val $modelObj @('id') '')
 $inTok     = [double](Get-Val $ctxObj @('total_input_tokens') 0)
 $ctxWin    = [double](Get-Val $ctxObj @('context_window_size') 1048576)
@@ -204,7 +211,7 @@ $SEP = "  ${GREY}│${R}  "
 function Format-Tokens {
     param([double]$N)
     if ($N -ge 1000000) { return ("{0:0.0}M" -f ($N / 1000000.0)) }
-    elseif ($N -ge 1000) { return ("{0:0}k" -f ($N / 1000.0)) }
+    elseif ($N -ge 1000) { return ("{0:0.1}k" -f ($N / 1000.0)) }
     else { return "$([int]$N)" }
 }
 
@@ -233,7 +240,8 @@ function Format-ResetIn {
     $m    = [int][Math]::Floor(($diff % 3600) / 60)
     if ($days -gt 0) { return ("{0}d {1}h" -f $days, $h) }
     elseif ($h -gt 0) { return ("{0}h {1:D2}m" -f $h, $m) }
-    else { return "${m}m" }
+    elseif ($diff -gt 0) { return ("{0}m {1:D2}s" -f $m, ($diff % 60)) }
+    else { return '0s' }
 }
 
 function Get-LimitColor {
@@ -251,7 +259,36 @@ function New-ProgressBar {
     $filled = [int][Math]::Floor($p * $Width / 100)
     if ($p -gt 0 -and $filled -eq 0) { $filled = 1 }
     $empty = $Width - $filled
-    return $FillClr + ('█' * $filled) + $EmptyClr + ('░' * $empty) + $R
+    return $FillClr + ('▓' * $filled) + $EmptyClr + ('░' * $empty) + $R
+}
+
+# ANSI-aware line truncation to $Width visible columns (pi-style truncateToWidth).
+# Escape sequences are preserved but not counted; a reset is appended if cut.
+# Width 0 (unknown) means no truncation.
+function Format-LineWidth {
+    param([string]$Line, [int]$Width)
+    if ($Width -le 0) { return $Line }
+    $sb = [System.Text.StringBuilder]::new()
+    $vis = 0; $i = 0; $n = $Line.Length
+    while ($i -lt $n) {
+        if ($Line[$i] -eq [char]27) {
+            $j = $i
+            while ($j -lt $n -and $Line[$j] -ne 'm') { $j++ }
+            [void]$sb.Append($Line.Substring($i, [Math]::Min($j - $i + 1, $n - $i)))  # keep codes past cutoff
+            $i = $j + 1
+            continue
+        }
+        # surrogate pairs (emoji) count as one column
+        if ([char]::IsHighSurrogate($Line[$i]) -and ($i + 1) -lt $n -and [char]::IsLowSurrogate($Line[$i + 1])) {
+            if ($vis -lt $Width) { [void]$sb.Append($Line, $i, 2); $vis++ }
+            $i += 2
+            continue
+        }
+        if ($vis -lt $Width) { [void]$sb.Append($Line[$i]); $vis++ }
+        $i++
+    }
+    if ($vis -gt $Width) { [void]$sb.Append($R) }
+    return $sb.ToString()
 }
 
 # --- Wall-clock session timer ------------------------------------------------
@@ -264,16 +301,91 @@ if ($transcript -and (Test-Path $transcript)) {
     } catch { $wallSecs = 0 }
 }
 
-# --- Model icon --------------------------------------------------------------
+# --- Model icon (pi style: fox for Gemini, Claude glyphs for Claude) ---------
 $mdlIcon = switch -Wildcard ($mLowerId) {
     '*opus*'   { '◆'; break }
     '*sonnet*' { '◈'; break }
     '*haiku*'  { '◇'; break }
-    default    { '✦' }
+    '*gemini*' { '🦊'; break }
+    default    { '🦊' }
+}
+
+# --- System stats: CPU / RAM / GPU / power (pi-style, 10s TTL cache) ---------
+# One-shot script: expensive probes run only when the cache is stale, then
+# persist for 10 seconds. Missing data is omitted gracefully.
+$cacheDir0  = Join-Path $HOME ".gemini\antigravity-cli"
+$sysCache   = Join-Path $cacheDir0 ".statusline-sys-cache"
+$sysTtl     = 10
+$nowSecs    = [int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+
+$sysCpu = ""; $sysRam = ""; $sysGpu = ""; $sysW = ""; $sysVram = ""
+if (Test-Path $sysCache) {
+    try {
+        $fields = (Get-Content $sysCache -Raw -ErrorAction Stop).Trim() -split '\|'
+        if ($fields.Count -ge 6 -and $fields[0] -match '^\d+$' -and ([int64]$fields[0] -gt ($nowSecs - $sysTtl))) {
+            $sysCpu = $fields[1]; $sysRam = $fields[2]; $sysGpu = $fields[3]; $sysW = $fields[4]; $sysVram = $fields[5]
+        }
+    } catch { }
+}
+
+if (-not $sysCpu -and -not $sysRam -and -not $sysGpu -and -not $sysW -and -not $sysVram) {
+    # CPU %: prefer a live counter sample; fall back to the CIM load percentage
+    try {
+        $sample = (Get-Counter '\Processor(_Total)\% Processor Time' -MaxSamples 1 -ErrorAction Stop).CounterSamples[0].CookedValue
+        $pct = [int][Math]::Round($sample)
+        if ($pct -ge 0 -and $pct -le 100) { $sysCpu = "$pct" }
+    } catch {
+        try {
+            $load = (Get-CimInstance Win32_Processor -ErrorAction Stop |
+                Measure-Object -Property LoadPercentage -Average -Maximum).Average
+            if ($null -ne $load -and $load -ge 0 -and $load -le 100) { $sysCpu = "$([int][Math]::Round($load))" }
+        } catch { }
+    }
+
+    # RAM %
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $totalK = [double]$os.TotalVisibleMemorySize
+        $freeK  = [double]$os.FreePhysicalMemory
+        if ($totalK -gt 0) {
+            $pct = [int][Math]::Round(($totalK - $freeK) * 100.0 / $totalK)
+            if ($pct -ge 0 -and $pct -le 100) { $sysRam = "$pct" }
+        }
+    } catch { }
+
+    # GPU: utilization / power / VRAM — only probed when nvidia-smi exists
+    if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+        try {
+            $gpuOut = (& nvidia-smi --query-gpu=utilization.gpu,power.draw,memory.used,memory.total `
+                       --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
+            if ($gpuOut) {
+                $f = ($gpuOut -split ',') | ForEach-Object { $_.Trim() }
+                $gPct = 0.0
+                if ([double]::TryParse($f[0], [ref]$gPct) -and $gPct -ge 0 -and $gPct -le 100) {
+                    $sysGpu = "$([int][Math]::Round($gPct))"
+                    $watts = 0.0
+                    if ($f.Count -ge 2 -and [double]::TryParse($f[1], [ref]$watts) -and $watts -ge 0) {
+                        $sysW = "$([int][Math]::Round($watts))"
+                    }
+                    $vu = 0.0; $vt = 0.0
+                    if ($f.Count -ge 4 -and [double]::TryParse($f[2], [ref]$vu) -and `
+                        [double]::TryParse($f[3], [ref]$vt) -and $vt -gt 0) {
+                        $sysVram = "{0:0}/{1:0.1}/{2:0.1}" -f [Math]::Round($vu * 100 / $vt), ($vu / 1024), ($vt / 1024)
+                    }
+                }
+            }
+        } catch { }
+    }
+
+    # Persist (even when empty, so unavailable probes are not retried each render)
+    try {
+        New-Item -ItemType Directory -Force -Path $cacheDir0 | Out-Null
+        Set-Content -Path $sysCache -Value "$nowSecs|$sysCpu|$sysRam|$sysGpu|$sysW|$sysVram" -NoNewline
+    } catch { }
 }
 
 # --- Device model + username (cached — hardware queries are slow) ------------
-$cacheDir  = Join-Path $HOME ".gemini\antigravity-cli"
+$cacheDir  = $cacheDir0
 $cacheFile = Join-Path $cacheDir ".statusline-device-cache"
 $userName  = if ($env:USERNAME) { $env:USERNAME } elseif ($env:USER) { $env:USER } else { "" }
 
@@ -294,23 +406,38 @@ if (-not $deviceModel) {
     }
 }
 
-# ─── LINE 1 ─ Model :effort │ 👤 user │ 💻 device │ 📂 Project ⎇ Branch │ ✏️ +add/−rm ─
+# ─── LINE 1 ─ Model :effort │ 👨🏻‍💻 user │ ⛩️ device │ 🍱 Project ⎇ Branch │ ✏️ +add/−rm ─
 $L1 = "${MODEL_CLR}${B}${mdlIcon} ${modelName}${R}"
 if ($effort)      { $L1 += " ${GREY}:${effort}${R}" }
-if ($userName)    { $L1 += "${SEP}${USER_CLR}👤 ${userName}${R}" }
-if ($deviceModel) { $L1 += "${SEP}${HOST_CLR}💻 ${deviceModel}${R}" }
-if ($dir)         { $L1 += "${SEP}${DIR_CLR}${B}📂 ${dir}${R}" }
+if ($userName)    { $L1 += "${SEP}${USER_CLR}👨🏻‍💻 ${userName}${R}" }
+if ($deviceModel) { $L1 += "${SEP}${HOST_CLR}⛩️ ${deviceModel}${R}" }
+if ($dir)         { $L1 += "${SEP}${DIR_CLR}${B}🍱 ${dir}${R}" }
 if ($branch)      { $L1 += "  ${GREY}⎇${R}  ${DIR_CLR}${branch}${R}" }
 if ($added -gt 0 -or $removed -gt 0) {
     $L1 += "${SEP}${GREY}✏️${R}  ${BAR_FILL}+${added}${R}${GREY} / ${R}${DANGER_CLR}−${removed}${R}"
 }
 
-# ─── LINE 2 ─ Context window progress bar ─────────────────────────────────────
-$ctxBar = New-ProgressBar $ctxPct 24 $BAR_FILL $BAR_EMPTY
-$L2 = "${GREY}📊 Context  ${R}${ctxBar}  ${BAR_FILL}${B}${ctxPct}%${R}  ${DIM}$(Format-Tokens $inTok) / $(Format-Tokens $ctxSize) tokens${R}"
+# ─── LINE 2 ─ Context window progress bar (traffic-light, pi-style) ────────────
+$ctxClr = Get-LimitColor $ctxPct
+$ctxBar = New-ProgressBar $ctxPct 24 $ctxClr $BAR_EMPTY
+$L2 = "${GREY}🗻 Context  ${R}${ctxBar}  ${ctxClr}${B}${ctxPct}%${R}  ${DIM}$(Format-Tokens $inTok) / $(Format-Tokens $ctxSize) tokens${R}"
 
-# ─── LINE 3 ─ Timer   Cost ───────────────────────────────────────────────────
-$L3 = "${GREY}⏱${R}  $(Format-Secs $wallSecs)   ${GREY}💰 `$${R}$(Format-Cost $cost)"
+# ─── LINE 3 ─ Timer │ Cost ─────────────────────────────────────────────────────────
+$L3 = "${GREY}🍵 ${R}$(Format-Secs $wallSecs)   ${GREY}💰 `$${R}$(Format-Cost $cost)"
+
+# ─── LINE 5 ─ System metrics: CPU │ RAM │ GPU │ VRAM │ power (pi style) ───────
+$L5 = ""
+if ($sysCpu) { $L5 += "${GREY}🍙 CPU ${R}${sysCpu}%" }
+if ($sysRam) { $L5 += "${SEP}${GREY}🧠 RAM ${R}${sysRam}%" }
+if ($sysGpu) {
+    $gpuBar = New-ProgressBar $sysGpu 10 $GREY $BAR_EMPTY
+    $L5 += "${SEP}${GREY}🔥 GPU ${R}${gpuBar} ${sysGpu}%"
+}
+if ($sysVram) {
+    $vParts = $sysVram -split '/'
+    if ($vParts.Count -ge 3) { $L5 += "${SEP}${GREY}🎮 VRAM ${R}$($vParts[0])% ${DIM}$($vParts[1])/$($vParts[2])G${R}" }
+}
+if ($sysW) { $L5 += "${SEP}${GREY}⚡ ${R}${sysW}W" }
 
 # ─── LINE 4 ─ Rate limits side-by-side ────────────────────────────────────────
 $L4 = ""
@@ -318,18 +445,22 @@ if ($fivePct -ne -1 -or $weekPct -ne -1) {
     if ($fivePct -ne -1) {
         $fc = Get-LimitColor $fivePct
         $fiveBar = New-ProgressBar $fivePct 16 $fc $BAR_EMPTY
-        $L4 = "${GREY}⚡ 5h       ${R}${fiveBar}  ${fc}${B}$([int][Math]::Floor($fivePct))%${R}  ${DIM}⟳ $(Format-ResetIn $fiveReset)${R}"
+        $L4 = "${GREY}🏮 5h      ${R}${fiveBar}  ${fc}${B}$([int][Math]::Floor($fivePct))%${R}  ${DIM}⟳ $(Format-ResetIn $fiveReset)${R}"
     }
     if ($weekPct -ne -1) {
         $wc = Get-LimitColor $weekPct
         $weekBar = New-ProgressBar $weekPct 16 $wc $BAR_EMPTY
-        $wk = "${GREY}🗓  Wk   ${R}${weekBar}  ${wc}${B}$([int][Math]::Floor($weekPct))%${R}  ${DIM}⟳ $(Format-ResetIn $weekReset)${R}"
+        $wk = "${GREY}🎏 Wk     ${R}${weekBar}  ${wc}${B}$([int][Math]::Floor($weekPct))%${R}  ${DIM}⟳ $(Format-ResetIn $weekReset)${R}"
         if ($L4) { $L4 += "   ${GREY}│${R}   $wk" } else { $L4 = $wk }
     }
 }
 
-# --- Output ------------------------------------------------------------------
-Write-Output $L1
-Write-Output $L2
-Write-Output $L3
-if ($L4) { Write-Output $L4 }
+# --- Output (truncated to the console width, pi-style) ------------------------
+$termWidth = 0
+try { $termWidth = [Console]::WindowWidth } catch { $termWidth = 0 }   # throws when redirected
+
+Write-Output (Format-LineWidth $L1 $termWidth)
+Write-Output (Format-LineWidth $L2 $termWidth)
+Write-Output (Format-LineWidth $L3 $termWidth)
+if ($L4) { Write-Output (Format-LineWidth $L4 $termWidth) }
+if ($L5) { Write-Output (Format-LineWidth $L5 $termWidth) }

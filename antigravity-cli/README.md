@@ -1,35 +1,43 @@
 # Antigravity CLI Statusline
 
-A modern, informative 4-line statusline for the Google Antigravity CLI (`agy`), ported and adapted from the Claude Code statusline layout with full support for Gemini models, context windows, and quota tracking on macOS, Linux, and Windows.
+A modern, informative 5-line statusline for the Google Antigravity CLI (`agy`), ported and adapted from the Claude Code statusline layout with full support for Gemini models, context windows, and quota tracking on macOS, Linux, and Windows.
 
 ## Preview
 
 ```text
-✦ Gemini 3.8 Flash (High) :high  │  👤 lyheangung  │  💻 MacBook Pro 16  │  📂 nvtop  ⎇  main
-📊 Context  █░░░░░░░░░░░░░░░░░░░░░░░  1%  12k / 1.0M tokens
-⏱  0s   💰 $0.000
-⚡ 5h       ██░░░░░░░░░░░░░░  15%  ⟳ 3h 28m   │   🗓  Wk   █░░░░░░░░░░░░░░░  5%  ⟳ 6d 17h
+🦊 Gemini 3.8 Flash (High) :high  │  👨🏻‍💻 lyheangung  │  ⛩️ MacBook Pro 16  │  🍱 nvtop  ⎇  main
+🗻 Context  ▓░░░░░░░░░░░░░░░░░░░░░  1%  12.0k / 1.0M tokens
+🍵 0s   💰 $0.000
+🏮 5h      ▓▓░░░░░░░░░░░░░░  15%  ⟳ 3h 28m   │   🎏 Wk     ▓░░░░░░░░░░░░░░░  5%  ⟳ 6d 17h
+🍙 CPU 12%  │  🧠 RAM 82%  │  🔥 GPU ▓▓▓▓░░░░░░ 43%  │  🎮 VRAM 35% 4.1/12.0G  │  ⚡ 39W
 ```
 
 ## Features
 
 - **Line 1: Context & Environment**:
-  - Model indicator with symbol (`✦` for Gemini, `◆` for Opus, `◈` for Sonnet, `◇` for Haiku) and effort level (e.g., `:high`).
-  - Active user (`👤 <username>`) and device model (`💻 <device>`) displayed separately.
+  - Model indicator with symbol (`🦊` for Gemini, `◆` for Opus, `◈` for Sonnet, `◇` for Haiku) and effort level (e.g., `:high`). Any effort suffix already embedded in the model display name (e.g. `Gemini 3.8 Flash (Medium)`) is stripped and shown once as `:Medium`.
+  - Active user (`👨🏻‍💻 <username>`) and device model (`⛩️ <device>`) displayed separately.
   - Device model detection: macOS (model + screen size via `system_profiler`), Linux (`/sys/class/dmi/id/product_name`), Windows (`wmic`/PowerShell), with fallback to hostname.
   - Cached at `~/.gemini/antigravity-cli/.statusline-device-cache` for instantaneous statusline refreshes.
-  - Project directory name and active git branch (`📂 <dir>  ⎇  <branch>`).
+  - Project directory name and active git branch (`🍱 <dir>  ⎇  <branch>`).
   - Uncommitted git diff stats (`✏️  +<added> / −<removed>`).
 - **Line 2: Context Window Progress Bar**:
   - Real-time token consumption progress bar calibrated to Gemini's 1.0M context window (or Anthropic model sizes).
-  - Accurate token count display (`12k / 1.0M tokens`).
+  - Traffic-light coloring: the bar and percentage turn warm gold at ≥ 50% and red at ≥ 80%, matching the quota meters.
+  - Accurate token count display (`12.0k / 1.0M tokens`).
 - **Line 3: Session Duration & Spend**:
-  - Live session wall-clock timer (`⏱  3m 42s`) resolved across platforms (macOS BSD stat birth/mtime & Linux stat birth/mtime).
+  - Live session wall-clock timer (`🍵  3m 42s`) resolved across platforms (macOS BSD stat birth/mtime & Linux stat birth/mtime).
   - Total session cost tracker (`💰 $0.000`).
 - **Line 4: Quota & Rate Limit Meters**:
-  - Side-by-side visual progress bars for 5-hour (`⚡ 5h`) and weekly (`🗓  Wk`) quota windows.
+  - Side-by-side visual progress bars for 5-hour (`🏮 5h`) and weekly (`🎏 Wk`) quota windows.
   - Color-coded thresholds: green (< 50%), warm gold (50–79%), and red (≥ 80%).
-  - Real-time relative reset countdowns (`⟳ 3h 28m`, `⟳ 6d 17h`).
+  - Real-time relative reset countdowns (`⟳ 3h 28m`, `⟳ 6d 17h`). In the final hour the countdown switches to seconds (`⟳ 1m 30s`).
+- **Line 5: System Metrics** (pi-style, all optional — the whole line is omitted when nothing is available):
+  - CPU % (`🍙`), RAM % (`🧠`), GPU utilization bar (`🔥`), VRAM % and used/total GiB (`🎮`), and GPU power draw (`⚡ 39W`).
+  - Linux reads CPU from `/proc/stat` deltas and RAM from `/proc/meminfo`; macOS uses `vm_stat`/`sysctl`; Windows uses `Get-Counter` (with a `Win32_Processor` fallback) and `Win32_OperatingSystem`. GPU segments require `nvidia-smi` (NVIDIA) and are silently skipped otherwise — including VRAM on hosts that report `[N/A]` (e.g. unified-memory systems).
+  - Probes are cached at `~/.gemini/antigravity-cli/.statusline-sys-cache` for 10 seconds, so slow hardware queries never run on every refresh.
+- **Terminal-width truncation**: every line is truncated (ANSI-aware, emoji-safe) to the terminal width, so long paths never wrap the statusline.
+- Missing segments are omitted gracefully — the statusline adapts to whatever the session JSON and the host expose.
 
 ## Requirements
 

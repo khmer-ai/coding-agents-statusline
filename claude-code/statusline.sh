@@ -250,9 +250,20 @@ if [ -z "$sys_cpu$sys_ram$sys_gpu$sys_w$sys_vram" ]; then
       fi ;;
   esac
 
-  # GPU: utilization / power / VRAM — only probed when nvidia-smi exists
-  if command -v nvidia-smi >/dev/null 2>&1; then
-    gpu_line=$(nvidia-smi --query-gpu=utilization.gpu,power.draw,memory.used,memory.total \
+  # GPU: utilization / power / VRAM — probe nvidia-smi candidates (pi-style):
+  # WSL2 exposes /usr/lib/wsl/lib/nvidia-smi, but that dir is added to PATH
+  # only by login shells (/etc/profile.d/wsl-gpu.sh), so non-login processes
+  # (claude-code) can't resolve the bare name; the absolute path always works
+  # when the file exists. Then fall back to bare nvidia-smi from PATH (native Linux).
+  smi=""
+  for smi_candidate in /usr/lib/wsl/lib/nvidia-smi nvidia-smi; do
+    if command -v "$smi_candidate" >/dev/null 2>&1; then
+      smi="$smi_candidate"
+      break
+    fi
+  done
+  if [ -n "$smi" ]; then
+    gpu_line=$("$smi" --query-gpu=utilization.gpu,power.draw,memory.used,memory.total \
                --format=csv,noheader,nounits 2>/dev/null | head -1) || gpu_line=""
     if [ -n "${gpu_line:-}" ]; then
       read -r g_pct g_w g_vu g_vt <<<"$(printf '%s' "$gpu_line" | tr ',' ' ')" || true

@@ -439,12 +439,12 @@ if (-not $deviceModel) {
     }
 }
 
-# ─── LINE 1 ─ Model :effort │ 👨🏻‍💻 user │ ⛩️ device │ 🍱 Project ⎇ Branch │ ✏️ +add/−rm ─
+# ─── LINE 1 ─ Model :effort │ 🍱 Project │ ⛩️ device │ 👨🏻‍💻 user │ ⎇ Branch │ ✏️ +add/−rm ─
 $L1 = "${MODEL_CLR}${B}${mdlIcon} ${modelName}${R}"
 if ($effort)      { $L1 += " ${GREY}:${effort}${R}" }
-if ($userName)    { $L1 += "${SEP}${USER_CLR}👨🏻‍💻 ${userName}${R}" }
-if ($deviceModel) { $L1 += "${SEP}${HOST_CLR}⛩️ ${deviceModel}${R}" }
 if ($dir)         { $L1 += "${SEP}${DIR_CLR}${B}🍱 ${dir}${R}" }
+if ($deviceModel) { $L1 += "${SEP}${HOST_CLR}⛩️ ${deviceModel}${R}" }
+if ($userName)    { $L1 += "${SEP}${USER_CLR}👨🏻‍💻 ${userName}${R}" }
 if ($branch)      { $L1 += "  ${GREY}⎇${R}  ${DIR_CLR}${branch}${R}" }
 if ($added -gt 0 -or $removed -gt 0) {
     $L1 += "${SEP}${GREY}✏️${R}  ${BAR_FILL}+${added}${R}${GREY} / ${R}${DANGER_CLR}−${removed}${R}"

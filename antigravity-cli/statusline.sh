@@ -431,12 +431,12 @@ if [ -z "$DEVICE_MODEL" ]; then
   fi
 fi
 
-# ─── LINE 1 ─ Model :effort │ 👨🏻‍💻 user │ ⛩️ device │ 🍱 Project ⎇ Branch │ ✏️ +add/−rm ─
+# ─── LINE 1 ─ Model :effort │ 🍱 Project │ ⛩️ device │ 👨🏻‍💻 user │ ⎇ Branch │ ✏️ +add/−rm ─
 L1="${MODEL_CLR}${B}${MDL_ICON} ${MODEL}${R}"
 [ -n "$EFFORT" ] && L1+=" ${GREY}:${EFFORT}${R}"
-[ -n "$USER_NAME" ] && L1+="${SEP}${USER_CLR}👨🏻‍💻 ${USER_NAME}${R}"
-[ -n "$DEVICE_MODEL" ] && L1+="${SEP}${HOST_CLR}⛩️ ${DEVICE_MODEL}${R}"
 [ -n "$DIR" ] && L1+="${SEP}${DIR_CLR}${B}🍱 ${DIR}${R}"
+[ -n "$DEVICE_MODEL" ] && L1+="${SEP}${HOST_CLR}⛩️ ${DEVICE_MODEL}${R}"
+[ -n "$USER_NAME" ] && L1+="${SEP}${USER_CLR}👨🏻‍💻 ${USER_NAME}${R}"
 [ -n "$BRANCH" ] && L1+="  ${GREY}⎇${R}  ${DIR_CLR}${BRANCH}${R}"
 if (( ADDED > 0 || REMOVED > 0 )); then
   L1+="${SEP}${GREY}✏️${R}  ${BAR_FILL}+${ADDED}${R}${GREY} / ${R}${DANGER_CLR}−${REMOVED}${R}"

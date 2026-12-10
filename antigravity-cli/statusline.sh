@@ -470,12 +470,12 @@ if [ "$FIVE_PCT" != "-1" ] || [ "$WEEK_PCT" != "-1" ]; then
   if [ "$FIVE_PCT" != "-1" ]; then
     fc=$(limit_color "$FIVE_PCT")
     five_bar=$(progress_bar "${FIVE_PCT%%.*}" 16 "$fc" "$BAR_EMPTY")
-    L4="${GREY}🏮 5h      ${R}${five_bar}  ${fc}${B}${FIVE_PCT%%.*}%${R}  ${DIM}⟳ $(reset_in "$FIVE_RESET")${R}"
+    L4="${GREY}🏮 5h      ${R}${five_bar}  ${fc}${B}${FIVE_PCT%%.*}%${R}  ${DIM}⏳ $(reset_in "$FIVE_RESET")${R}"
   fi
   if [ "$WEEK_PCT" != "-1" ]; then
     wk_clr=$(limit_color "$WEEK_PCT")
     week_bar=$(progress_bar "${WEEK_PCT%%.*}" 16 "$wk_clr" "$BAR_EMPTY")
-    wk="${GREY}🎏 Wk     ${R}${week_bar}  ${wk_clr}${B}${WEEK_PCT%%.*}%${R}  ${DIM}⟳ $(reset_in "$WEEK_RESET")${R}"
+    wk="${GREY}🎏 Wk     ${R}${week_bar}  ${wk_clr}${B}${WEEK_PCT%%.*}%${R}  ${DIM}⏳ $(reset_in "$WEEK_RESET")${R}"
     [ -n "$L4" ] && L4+="   ${GREY}│${R}   $wk" || L4="$wk"
   fi
 fi

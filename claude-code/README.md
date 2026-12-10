@@ -8,7 +8,7 @@ line 3, and 5-hour/weekly rate-limit bars on line 4 when available.
 ◈ Sonnet 5 :high │ 📂 myproject 💻 MacBook Pro 16 👤 alex ⎇ main │ ✏️ +5 / −2
 📊 Context  ████░░░░░░░░░░░░░░░░░░░░  7%  50k / 700k tokens
 ⏱ 12m 04s   💰 $1.234
-⚡ 5h ████░░░░░░░░░░░░  22%  ⟳ 3h 10m │ 🗓 Wk ██░░░░░░░░░░░░░░  9%  ⟳ 4d 2h
+⚡ 5h ████░░░░░░░░░░░░  22%  ⏳ 3h 10m │ 🗓 Wk ██░░░░░░░░░░░░░░  9%  ⏳ 4d 2h
 ```
 
 There are two implementations that render identically: `statusline.sh` (bash)

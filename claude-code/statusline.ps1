@@ -129,7 +129,7 @@ $mdlIcon = switch -Wildcard ($modelId) {
     '*opus*'   { '◆'; break }
     '*sonnet*' { '◈'; break }
     '*haiku*'  { '◇'; break }
-    default    { '✦' }
+    default    { '🦊' }
 }
 
 # --- Device model + username (cached — hardware queries are slow) --------------
@@ -237,10 +237,10 @@ if ($added -gt 0 -or $removed -gt 0) {
 
 # ─── LINE 2 ─ Context window progress bar ─────────────────────────────────────
 $ctxBar = New-ProgressBar $ctxPct 24 ${BAR_FILL} ${BAR_EMPTY}
-$L2 = "${GREY}📊 Context  ${R}${ctxBar}  ${BAR_FILL}${B}${ctxPct}%${R}  ${DIM}$(Format-Tokens $inTok) / $(Format-Tokens $ctxSize) tokens${R}"
+$L2 = "${GREY}🗻 Context  ${R}${ctxBar}  ${BAR_FILL}${B}${ctxPct}%${R}  ${DIM}$(Format-Tokens $inTok) / $(Format-Tokens $ctxSize) tokens${R}"
 
 # ─── LINE 3 ─ Timer   Cost ───────────────────────────────────────────────────
-$L3 = "${GREY}⏱${R}  $(Format-Secs $wallSecs)   ${GREY}💰 `$${R}$(Format-Cost $cost)"
+$L3 = "${GREY}🍵${R}  $(Format-Secs $wallSecs)   ${GREY}💰 `$${R}$(Format-Cost $cost)"
 
 # ─── LINE 5 ─ System metrics: CPU │ RAM │ GPU │ VRAM │ power (pi style) ───────
 $L5 = ""
@@ -262,12 +262,12 @@ if ($fivePct -ne -1 -or $weekPct -ne -1) {
     if ($fivePct -ne -1) {
         $fc = Get-LimitColor $fivePct
         $fiveBar = New-ProgressBar $fivePct 16 $fc ${BAR_EMPTY}
-        $L4 = "${GREY}⚡ 5h       ${R}${fiveBar}  ${fc}${B}$([int]$fivePct)%${R}  ${DIM}⟳ $(Format-ResetIn $fiveReset)${R}"
+        $L4 = "${GREY}🏮 5h      ${R}${fiveBar}  ${fc}${B}$([int]$fivePct)%${R}  ${DIM}⏳ $(Format-ResetIn $fiveReset)${R}"
     }
     if ($weekPct -ne -1) {
         $wc = Get-LimitColor $weekPct
         $weekBar = New-ProgressBar $weekPct 16 $wc ${BAR_EMPTY}
-        $wk = "${GREY}🗓  Wk   ${R}${weekBar}  ${wc}${B}$([int]$weekPct)%${R}  ${DIM}⟳ $(Format-ResetIn $weekReset)${R}"
+        $wk = "${GREY}🎏 Wk     ${R}${weekBar}  ${wc}${B}$([int]$weekPct)%${R}  ${DIM}⏳ $(Format-ResetIn $weekReset)${R}"
         if ($L4) { $L4 += "   ${GREY}│${R}   $wk" } else { $L4 = $wk }
     }
 }

@@ -478,12 +478,12 @@ if ($fivePct -ne -1 -or $weekPct -ne -1) {
     if ($fivePct -ne -1) {
         $fc = Get-LimitColor $fivePct
         $fiveBar = New-ProgressBar $fivePct 16 $fc $BAR_EMPTY
-        $L4 = "${GREY}🏮 5h      ${R}${fiveBar}  ${fc}${B}$([int][Math]::Floor($fivePct))%${R}  ${DIM}⟳ $(Format-ResetIn $fiveReset)${R}"
+        $L4 = "${GREY}🏮 5h      ${R}${fiveBar}  ${fc}${B}$([int][Math]::Floor($fivePct))%${R}  ${DIM}⏳ $(Format-ResetIn $fiveReset)${R}"
     }
     if ($weekPct -ne -1) {
         $wc = Get-LimitColor $weekPct
         $weekBar = New-ProgressBar $weekPct 16 $wc $BAR_EMPTY
-        $wk = "${GREY}🎏 Wk     ${R}${weekBar}  ${wc}${B}$([int][Math]::Floor($weekPct))%${R}  ${DIM}⟳ $(Format-ResetIn $weekReset)${R}"
+        $wk = "${GREY}🎏 Wk     ${R}${weekBar}  ${wc}${B}$([int][Math]::Floor($weekPct))%${R}  ${DIM}⏳ $(Format-ResetIn $weekReset)${R}"
         if ($L4) { $L4 += "   ${GREY}│${R}   $wk" } else { $L4 = $wk }
     }
 }

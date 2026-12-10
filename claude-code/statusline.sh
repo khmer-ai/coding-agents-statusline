@@ -147,7 +147,7 @@ case "$MODEL_ID" in
   *opus*)   MDL_ICON="◆" ;;
   *sonnet*) MDL_ICON="◈" ;;
   *haiku*)  MDL_ICON="◇" ;;
-  *)        MDL_ICON="✦" ;;
+  *)        MDL_ICON="🦊" ;;
 esac
 
 # --- Device model + username (cached — hardware queries are slow) ------------
@@ -278,10 +278,10 @@ fi
 # ─── LINE 2 ─ Context window progress bar ─────────────────────────────────────
 # CTX_SIZE is the custom per-model practical limit (700k Sonnet/Opus, 150k Haiku)
 ctx_bar=$(progress_bar "$CTX_PCT" 24 "$BAR_FILL" "$BAR_EMPTY")
-L2="${GREY}📊 Context  ${R}${ctx_bar}  ${BAR_FILL}${B}${CTX_PCT}%${R}  ${DIM}$(fmt_tokens "$IN_TOK") / $(fmt_tokens "$CTX_SIZE") tokens${R}"
+L2="${GREY}🗻 Context  ${R}${ctx_bar}  ${BAR_FILL}${B}${CTX_PCT}%${R}  ${DIM}$(fmt_tokens "$IN_TOK") / $(fmt_tokens "$CTX_SIZE") tokens${R}"
 
 # ─── LINE 3 ─ Timer   Cost ───────────────────────────────────────────────────
-L3="${GREY}⏱${R}  $(fmt_secs "$wall_secs")   ${GREY}💰 \$${R}$(fmt_cost "$COST")"
+L3="${GREY}🍵${R}  $(fmt_secs "$wall_secs")   ${GREY}💰 \$${R}$(fmt_cost "$COST")"
 
 # ─── LINE 5 ─ System metrics: CPU │ RAM │ GPU │ VRAM │ power (pi style) ──────
 L5=""
@@ -303,12 +303,12 @@ if [ "$FIVE_PCT" != "-1" ] || [ "$WEEK_PCT" != "-1" ]; then
   if [ "$FIVE_PCT" != "-1" ]; then
     fc=$(limit_color "$FIVE_PCT")
     five_bar=$(progress_bar "${FIVE_PCT%%.*}" 16 "$fc" "$BAR_EMPTY")
-    L4="${GREY}⚡ 5h       ${R}${five_bar}  ${fc}${B}${FIVE_PCT%%.*}%${R}  ${DIM}⟳ $(reset_in "$FIVE_RESET")${R}"
+    L4="${GREY}🏮 5h      ${R}${five_bar}  ${fc}${B}${FIVE_PCT%%.*}%${R}  ${DIM}⏳ $(reset_in "$FIVE_RESET")${R}"
   fi
   if [ "$WEEK_PCT" != "-1" ]; then
     wc=$(limit_color "$WEEK_PCT")
     week_bar=$(progress_bar "${WEEK_PCT%%.*}" 16 "$wc" "$BAR_EMPTY")
-    wk="${GREY}🗓  Wk   ${R}${week_bar}  ${wc}${B}${WEEK_PCT%%.*}%${R}  ${DIM}⟳ $(reset_in "$WEEK_RESET")${R}"
+    wk="${GREY}🎏 Wk     ${R}${week_bar}  ${wc}${B}${WEEK_PCT%%.*}%${R}  ${DIM}⏳ $(reset_in "$WEEK_RESET")${R}"
     [ -n "$L4" ] && L4+="   ${GREY}│${R}   $wk" || L4="$wk"
   fi
 fi

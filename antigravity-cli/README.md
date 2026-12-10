@@ -8,7 +8,7 @@ A modern, informative 5-line statusline for the Google Antigravity CLI (`agy`), 
 🦊 Gemini 3.8 Flash (High) :high  │  👨🏻‍💻 lyheangung  │  ⛩️ MacBook Pro 16  │  🍱 nvtop  ⎇  main
 🗻 Context  ▓░░░░░░░░░░░░░░░░░░░░░  1%  12.0k / 1.0M tokens
 🍵 0s   💰 $0.000
-🏮 5h      ▓▓░░░░░░░░░░░░░░  15%  ⟳ 3h 28m   │   🎏 Wk     ▓░░░░░░░░░░░░░░░  5%  ⟳ 6d 17h
+🏮 5h      ▓▓░░░░░░░░░░░░░░  15%  ⏳ 3h 28m   │   🎏 Wk     ▓░░░░░░░░░░░░░░░  5%  ⏳ 6d 17h
 🍙 CPU 12%  │  🧠 RAM 82%  │  🔥 GPU ▓▓▓▓░░░░░░ 43%  │  🎮 VRAM 35% 4.1/12.0G  │  ⚡ 39W
 ```
 
@@ -31,7 +31,7 @@ A modern, informative 5-line statusline for the Google Antigravity CLI (`agy`), 
 - **Line 4: Quota & Rate Limit Meters**:
   - Side-by-side visual progress bars for 5-hour (`🏮 5h`) and weekly (`🎏 Wk`) quota windows.
   - Color-coded thresholds: green (< 50%), warm gold (50–79%), and red (≥ 80%).
-  - Real-time relative reset countdowns (`⟳ 3h 28m`, `⟳ 6d 17h`). In the final hour the countdown switches to seconds (`⟳ 1m 30s`).
+  - Real-time relative reset countdowns (`⏳ 3h 28m`, `⏳ 6d 17h`). In the final hour the countdown switches to seconds (`⏳ 1m 30s`).
 - **Live countdown redraw** (quota meters above):
   - `agy` only re-runs the statusline on agent events, so a reset countdown would freeze during long generations. To fix this, when a quota reset is **less than one hour away** and the statusline runs on a terminal (TTY), the script spawns a small **detached watcher** that redraws the statusline **in place every 30 s** (ANSI cursor save/restore), reading from a saved copy of the session payload at `/tmp/.agy-statusline-tick.$USER.json` (Linux/macOS) or `%TEMP%\agy-statusline\payload.json` (Windows).
   - The watcher is self-limiting and exits automatically when: a newer statusline run supersedes it (owner-token check in the watcher pidfile), the terminal or payload copy disappears, or the reset window passes.

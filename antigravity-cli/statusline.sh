@@ -493,4 +493,123 @@ if [ -z "$term_w" ]; then term_w=$(tput cols 2>/dev/null) || term_w=""; fi
   if [ -n "$L5" ]; then printf '%b\n' "$L5"; fi
 } | truncate_lines "$term_w"
 
+# ─── Live redraw ─────────────────────────────────────────────────────────────────
+# agy only refreshes the statusline on agent events, so countdowns freeze during
+# long generations. When a quota reset is within the hour, spawn a detached
+# watcher (its own session, via setsid when available) that redraws the
+# statusline in place every 30s from a saved copy of the session payload.
+# It self-exits when superseded by a newer watcher, the TTY or payload
+# disappears, or the reset passes — no zombie processes.
+# The env marker below stops watcher-driven renders from spawning watchers.
+if [ -n "${AGY_TICK_RENDER:-}" ]; then
+  exit 0   # rendered by the live-redraw watcher; never spawn another watcher
+fi
+now_s=$(date +%s)
+near_reset=0
+for rt in "$FIVE_RESET" "$WEEK_RESET"; do
+  if [ "$rt" != "0" ] && (( rt > now_s )) && (( rt - now_s < 3600 )); then near_reset=1; fi
+done
+if [ "$near_reset" = "1" ] && [ -t 1 ] && [ -s "$_tmpjson" ]; then
+  tty_dev=$(readlink /proc/$$/fd/1 2>/dev/null)   # e.g. /dev/pts/3 — the TTY agy renders to
+  self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+  # agy deletes its temp payload on exit, so keep a copy for the watcher.
+  tick_payload="/tmp/.agy-statusline-tick.$USER.json"
+  cp "$_tmpjson" "$tick_payload" 2>/dev/null || tick_payload=""
+  pid_file="/tmp/.agy-statusline-tick.$USER"
+  if [ -n "$tick_payload" ] && [ -n "$tty_dev" ]; then
+    # Pass the loop parameters to the watcher through the environment.
+    export AGY_TICK_TTY="$tty_dev" AGY_TICK_SELF="$self" AGY_TICK_PAYLOAD="$tick_payload" \
+           AGY_TICK_PIDFILE="$pid_file" AGY_TICK_OWNER="$$" AGY_TICK_FIVE="$FIVE_RESET" AGY_TICK_WEEK="$WEEK_RESET"
+    if command -v setsid >/dev/null 2>&1; then
+      setsid -- bash -c '
+        # Re-base the saved payload before each render: reset_in_seconds is
+        # relative to "now", so a stale copy would freeze the countdown.
+        adj_payload() {
+          python3 - "$1" "$2" "$3" 2>/dev/null <<PYADJ || true
+import json, sys, time
+path = sys.argv[1]
+try:
+    d = json.load(open(path))
+except Exception:
+    sys.exit(0)
+for key, q in (d.get("quota") or {}).items():
+    if isinstance(q, dict) and "reset_in_seconds" in q:
+        epoch = sys.argv[2] if key.endswith("5h") else sys.argv[3]
+        if epoch and epoch != "0":
+            q["reset_in_seconds"] = max(0, int(epoch) - int(time.time()))
+with open(path, "w") as fp:
+    fp.write(json.dumps(d))
+PYADJ
+        }
+        exec >>"$AGY_TICK_TTY" 2>/dev/null
+        sleep 30
+        prev=""
+        while [ -s "$AGY_TICK_PAYLOAD" ]; do
+          [ "$(cat "$AGY_TICK_PIDFILE" 2>/dev/null)" = "$AGY_TICK_OWNER" ] || break  # superseded
+          [ -e "$AGY_TICK_TTY" ] || break                                   # TTY gone
+          adj_payload "$AGY_TICK_PAYLOAD" "$AGY_TICK_FIVE" "$AGY_TICK_WEEK"
+          out=$(AGY_TICK_RENDER=1 "$AGY_TICK_SELF" < "$AGY_TICK_PAYLOAD" 2>/dev/null) || break
+          [ -n "$out" ] && [ "$out" != "$prev" ] && { printf "\033[s%s\033[u" "$out"; prev="$out"; }
+          near=0
+          for rt in "$AGY_TICK_FIVE" "$AGY_TICK_WEEK"; do
+            if [ "$rt" != "0" ]; then
+              d=$(( rt - $(date +%s) ))
+              (( d > 0 && d < 3600 )) && near=1
+            fi
+          done
+          [ "$near" = "1" ] || break                                        # nothing left to tick
+          sleep 30
+        done
+        # Only the current owner removes the shared payload; a superseded
+        # watcher must leave it for the watcher that replaced it.
+        [ "$(cat "$AGY_TICK_PIDFILE" 2>/dev/null)" = "$AGY_TICK_OWNER" ] && rm -f "$AGY_TICK_PAYLOAD"
+      ' >/dev/null 2>&1 </dev/null &
+    else
+      (
+        adj_payload() {
+          python3 - "$1" "$2" "$3" 2>/dev/null <<PYADJ || true
+import json, sys, time
+path = sys.argv[1]
+try:
+    d = json.load(open(path))
+except Exception:
+    sys.exit(0)
+for key, q in (d.get("quota") or {}).items():
+    if isinstance(q, dict) and "reset_in_seconds" in q:
+        epoch = sys.argv[2] if key.endswith("5h") else sys.argv[3]
+        if epoch and epoch != "0":
+            q["reset_in_seconds"] = max(0, int(epoch) - int(time.time()))
+with open(path, "w") as fp:
+    fp.write(json.dumps(d))
+PYADJ
+        }
+        exec >>"$tty_dev" 2>/dev/null
+        sleep 30
+        prev=""
+        while [ -s "$tick_payload" ]; do
+          [ "$(cat "$pid_file" 2>/dev/null)" = "$AGY_TICK_OWNER" ] || break  # superseded
+          [ -e "$tty_dev" ] || break
+          adj_payload "$tick_payload" "$FIVE_RESET" "$WEEK_RESET"
+          out=$(AGY_TICK_RENDER=1 "$self" < "$tick_payload" 2>/dev/null) || break
+          [ -n "$out" ] && [ "$out" != "$prev" ] && { printf '\033[s%s\033[u' "$out"; prev="$out"; }
+          near=0
+          for rt in "$FIVE_RESET" "$WEEK_RESET"; do
+            if [ "$rt" != "0" ]; then
+              d=$(( rt - $(date +%s) ))
+              (( d > 0 && d < 3600 )) && near=1
+            fi
+          done
+          [ "$near" = "1" ] || break
+          sleep 30
+        done
+        [ "$(cat "$pid_file" 2>/dev/null)" = "$AGY_TICK_OWNER" ] && rm -f "$tick_payload"
+      ) >/dev/null 2>&1 </dev/null &
+      disown 2>/dev/null || true
+    fi
+    # Supersede token: a newer run overwrites the pidfile; watchers compare it
+    # against their own AGY_TICK_OWNER (not PPID — setsid forks in between).
+    echo "$$" > "$pid_file"
+  fi
+fi
+
 exit 0

@@ -8,8 +8,41 @@
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$raw = [Console]::In.ReadToEnd()
+$tickMode = $false
+$argIdx = 0
+if ($args.Count -ge 1 -and $args[0] -eq '--tick') {
+    $tickMode = $true
+    $argIdx = 1
+    while ($argIdx -lt $args.Count) {
+        switch ($args[$argIdx]) {
+            '--pid'  { $argIdx++; $tickOwner = $args[$argIdx] }
+            '--json' { $argIdx++; $tickJsonPath = $args[$argIdx] }
+        }
+        $argIdx++
+    }
+}
+
+# Watcher-driven render pass: the live-redraw watcher sets AGY_TICK_RENDER=1 in
+# its environment, and its render children receive the saved payload path as the
+# sole positional argument. These must never block on stdin — they read the
+# payload from the file and must never spawn another watcher (spawn guard below).
+$tickRenderPass = $false
+if ($env:AGY_TICK_RENDER -and -not $tickMode -and $args.Count -ge 1) {
+    $argPath = [string]$args[0]
+    if ($argPath -and -not $argPath.StartsWith('-') -and (Test-Path -LiteralPath $argPath -PathType Leaf)) {
+        $tickRenderPass = $true
+        $tickJsonPath = $argPath
+    }
+}
+
+# Read stdin only for agy-driven runs; tick/render-pass processes have no stdin
+# payload (and would block forever reading the inherited console).
+$raw = ''
+if (-not $tickMode -and -not $tickRenderPass) { $raw = [Console]::In.ReadToEnd() }
 $json = $null
+if (($tickMode -or $tickRenderPass) -and $tickJsonPath -and (Test-Path -LiteralPath $tickJsonPath)) {
+    try { $raw = Get-Content -LiteralPath $tickJsonPath -Raw -Encoding UTF8 } catch { $raw = '' }
+}
 if ($raw -and $raw.Trim()) {
     try { $json = $raw | ConvertFrom-Json } catch { $json = $null }
 }
@@ -459,8 +492,108 @@ if ($fivePct -ne -1 -or $weekPct -ne -1) {
 $termWidth = 0
 try { $termWidth = [Console]::WindowWidth } catch { $termWidth = 0 }   # throws when redirected
 
-Write-Output (Format-LineWidth $L1 $termWidth)
-Write-Output (Format-LineWidth $L2 $termWidth)
-Write-Output (Format-LineWidth $L3 $termWidth)
-if ($L4) { Write-Output (Format-LineWidth $L4 $termWidth) }
-if ($L5) { Write-Output (Format-LineWidth $L5 $termWidth) }
+# The --tick watcher shares agy's console (see Live redraw below), so it must not
+# print here — only its render children produce visible output, captured via $out.
+if (-not $tickMode) {
+    Write-Output (Format-LineWidth $L1 $termWidth)
+    Write-Output (Format-LineWidth $L2 $termWidth)
+    Write-Output (Format-LineWidth $L3 $termWidth)
+    if ($L4) { Write-Output (Format-LineWidth $L4 $termWidth) }
+    if ($L5) { Write-Output (Format-LineWidth $L5 $termWidth) }
+}
+
+# --- Live redraw -------------------------------------------------------------
+# agy only refreshes the statusline on agent events, so countdowns freeze during
+# long generations. When a quota reset is near (or already inside the hour),
+# launch a watcher (this script in --tick mode) that redraws the statusline in
+# place every 30s using a saved copy of the session payload. Parity points with
+# the bash sibling (statusline.sh, 'Live redraw'):
+#
+# - OWNER TOKEN: the spawner writes its own $PID to watcher.pid AFTER launching
+#   the watcher. The watcher never writes the pidfile; it exits as soon as the
+#   pidfile no longer holds its --pid token, so a newer run supersedes an older
+#   watcher. (The watcher is detached, so a parent-PID check would be useless.)
+# - RENDER GUARD: the watcher sets AGY_TICK_RENDER=1 in its environment, so its
+#   render children never spawn another watcher — no respawn loop.
+# - CONSOLE: the watcher is launched with -NoNewWindow so it inherits agy's
+#   console; its Write-Host ESC[s redraws then draw on the same terminal where
+#   agy renders the statusline.
+if (-not $tickMode) {
+    $nowTick = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $nearReset = $false
+    foreach ($rt in @($fiveReset, $weekReset)) {
+        if ($rt -gt 0 -and ($rt - $nowTick) -gt 0 -and ($rt - $nowTick) -lt 3600) { $nearReset = $true }
+    }
+    # $termWidth > 0 means this run has an attached console ([Console]::WindowWidth
+    # throws without one) — the watcher's redraws would have a visible target.
+    # This mirrors the bash sibling's [ -t 1 ] precondition.
+    if ($nearReset -and $raw -and -not $env:AGY_TICK_RENDER -and $termWidth -gt 0) {
+        $tickDir = Join-Path $env:TEMP 'agy-statusline'
+        if (-not (Test-Path -LiteralPath $tickDir)) { New-Item -ItemType Directory -Path $tickDir -Force | Out-Null }
+        $tickJson    = Join-Path $tickDir 'payload.json'
+        $tickPidFile = Join-Path $tickDir 'watcher.pid'
+        try {
+            Set-Content -LiteralPath $tickJson -Value $raw -NoNewline -Encoding UTF8
+            $pwshExe = (Get-Process -Id $PID).Path
+            # Paths are quoted inline: Windows PowerShell 5.1 joins -ArgumentList
+            # array elements without quoting, breaking paths that contain spaces.
+            $tickArgs = "-NoProfile -NonInteractive -File `"$PSCommandPath`" --tick --pid $PID --json `"$tickJson`""
+            Start-Process -FilePath $pwshExe -ArgumentList $tickArgs -NoNewWindow
+            # Owner token, written AFTER the launch (the watcher's first check is
+            # 30s later): the watcher exits once this file stops holding "$PID".
+            Set-Content -LiteralPath $tickPidFile -Value "$PID" -NoNewline
+        } catch { }
+    }
+    return
+}
+
+# ─── Watcher loop (--tick) ────────────────────────────────────────────────────
+# Only the long-lived watcher (--tick) reaches here; AGY_TICK_RENDER render
+# passes are non-tick and returned above, so renders can never respawn watchers.
+if (-not $tickOwner) { return }   # no owner token → supersede check impossible
+$env:AGY_TICK_RENDER = '1'        # inherited by render children → they never spawn
+try {
+    $tickPidFile2 = Join-Path (Join-Path $env:TEMP 'agy-statusline') 'watcher.pid'
+    $prev = ''
+    while ($true) {
+        Start-Sleep -Seconds 30
+        $ownerNow = ''
+        if (Test-Path -LiteralPath $tickPidFile2) {
+            $ownerNow = (Get-Content -LiteralPath $tickPidFile2 -Raw -ErrorAction Stop).Trim()
+        }
+        if ($ownerNow -ne $tickOwner) { break }                       # superseded by a newer run
+        if (-not (Test-Path -LiteralPath $tickJsonPath)) { break }    # payload gone
+        # Empty output means the render child failed (the script always prints
+        # at least the model/context lines), so treat it as fatal.
+        $out = & $PSCommandPath $tickJsonPath 2>$null
+        if (-not $out) { break }
+        $joined = ($out -join "`n")
+        if ($joined -ne $prev) { Write-Host "`e[s$joined`e[u" -NoNewline; $prev = $joined }
+        # Near-reset recheck: $fiveReset/$weekReset are absolute epoch seconds
+        # from the saved payload snapshot — the same constants the bash watcher
+        # receives once via AGY_TICK_FIVE/AGY_TICK_WEEK; only "now" is re-read
+        # each iteration, so the countdown expiry is evaluated freshly.
+        $near = $false
+        foreach ($rt in @($fiveReset, $weekReset)) {
+            if ($rt -gt 0) {
+                $d = $rt - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+                if ($d -gt 0 -and $d -lt 3600) { $near = $true }
+            }
+        }
+        if (-not $near) { break }   # nothing left to tick
+    }
+    # Remove the payload only while it is still ours: a superseding run may
+    # already be reusing the same path for its own watcher.
+    if ($tickJsonPath) {
+        try {
+            $ownerAtExit = ''
+            if (Test-Path -LiteralPath $tickPidFile2) {
+                $ownerAtExit = (Get-Content -LiteralPath $tickPidFile2 -Raw -ErrorAction Stop).Trim()
+            }
+            if ($ownerAtExit -eq $tickOwner) {
+                Remove-Item -LiteralPath $tickJsonPath -ErrorAction SilentlyContinue
+            }
+        } catch { }
+    }
+} catch { }
+return

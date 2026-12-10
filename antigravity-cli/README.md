@@ -32,6 +32,10 @@ A modern, informative 5-line statusline for the Google Antigravity CLI (`agy`), 
   - Side-by-side visual progress bars for 5-hour (`🏮 5h`) and weekly (`🎏 Wk`) quota windows.
   - Color-coded thresholds: green (< 50%), warm gold (50–79%), and red (≥ 80%).
   - Real-time relative reset countdowns (`⟳ 3h 28m`, `⟳ 6d 17h`). In the final hour the countdown switches to seconds (`⟳ 1m 30s`).
+- **Live countdown redraw** (quota meters above):
+  - `agy` only re-runs the statusline on agent events, so a reset countdown would freeze during long generations. To fix this, when a quota reset is **less than one hour away** and the statusline runs on a terminal (TTY), the script spawns a small **detached watcher** that redraws the statusline **in place every 30 s** (ANSI cursor save/restore), reading from a saved copy of the session payload at `/tmp/.agy-statusline-tick.$USER.json` (Linux/macOS) or `%TEMP%\agy-statusline\payload.json` (Windows).
+  - The watcher is self-limiting and exits automatically when: a newer statusline run supersedes it (owner-token check in the watcher pidfile), the terminal or payload copy disappears, or the reset window passes.
+  - It never interferes with `agy`'s own refreshes: watcher-driven renders are marked (`AGY_TICK_RENDER`) so they never spawn further watchers, and every `agy`-driven run replaces any older watcher.
 - **Line 5: System Metrics** (pi-style, all optional — the whole line is omitted when nothing is available):
   - CPU % (`🍙`), RAM % (`🧠`), GPU utilization bar (`🔥`), VRAM % and used/total GiB (`🎮`), and GPU power draw (`⚡ 39W`).
   - Linux reads CPU from `/proc/stat` deltas and RAM from `/proc/meminfo`; macOS uses `vm_stat`/`sysctl`; Windows uses `Get-Counter` (with a `Win32_Processor` fallback) and `Win32_OperatingSystem`. GPU segments require `nvidia-smi` (NVIDIA) and are silently skipped otherwise — including VRAM on hosts that report `[N/A]` (e.g. unified-memory systems).
